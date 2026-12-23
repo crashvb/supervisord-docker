@@ -1,0 +1,36 @@
+#!/bin/bash
+
+docker-apt-install shunit2 || exit 1
+
+function oneTimeSetUp()
+{
+	/usr/bin/supervisord --configuration=/etc/supervisor/supervisord.conf &
+	supervisor_pid=${!}
+}
+
+function oneTimeTearDown()
+{
+	[[ -n "${supervisor_pid}" ]] || return 0
+	kill "${supervisor_pid}"
+	wait "${supervisor_pid}"
+	unset supervisor_pid
+}
+
+function testSupervisorControlSocket()
+{
+	local i mode status
+	for ((i=0; i<50; i++)) ; do
+		[[ -S /var/run/supervisor.sock ]] && break
+		sleep 0.1
+	done
+
+	assertEquals "Supervisor runs in the foreground" "${supervisor_pid}" "$(< /var/run/supervisord.pid)"
+	mode="$(stat --format=%a /var/run/supervisor.sock)"
+	assertEquals "Socket permissions" 700 "${mode}"
+
+	status="$(curl --max-time 5 --silent --show-error --unix-socket /var/run/supervisor.sock \
+		--output /dev/null --write-out '%{http_code}' http://localhost/)"
+	assertEquals "Anonymous control requests are rejected" 401 "${status}"
+}
+
+source /usr/bin/shunit2
